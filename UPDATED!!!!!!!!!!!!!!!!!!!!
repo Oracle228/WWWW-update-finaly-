@@ -392,10 +392,12 @@ local function updateIndicators()
         end
     end)
 end
-local OFF_PRIMITIVE = 0x188
-local OFF_CFRAME = 0xC8
-local OFF_HUMANOID_FLOOR_MATERIAL = 0x890
-local OFF_HUMANOID_JUMP_POWER = 0x1A4
+-- Offsets re-derived by live memory probes on the 0.750 client.
+-- Target deployment: version-70bb79661b974de9.
+local OFF_PRIMITIVE = 0x178
+local OFF_CFRAME = 0xB0
+-- FloorMaterial has no stable external offset on this build; see isBunnyHopGrounded.
+local OFF_HUMANOID_JUMP_POWER = 0x19C
 local FLOOR_MATERIAL_AIR = 1792
 local SOURCE_STOP_SPEED = 10
 local SOURCE_FRICTION = 5
@@ -438,8 +440,8 @@ local function getCamLookYaw()
     if not cam then return 0 end
     local camAddr = cam.Address
     if not camAddr or camAddr == 0 then return 0 end
-    local bx = memory_read("float", camAddr + 0xD8 + 0x18)
-    local bz = memory_read("float", camAddr + 0xD8 + 0x20)
+    local bx = memory_read("float", camAddr + 0xC0 + 0x18)
+    local bz = memory_read("float", camAddr + 0xC0 + 0x20)
     return math.atan2(-bx, -bz)
 end
 local function isAlive(p)
@@ -505,6 +507,7 @@ local function getMovementInputAxes()
 
     return forward, side
 end
+local groundRestState = {since = 0}
 local function isBunnyHopGrounded(humanoid)
     if not humanoid then return false end
     local char = humanoid.Parent
@@ -526,21 +529,24 @@ local function isBunnyHopGrounded(humanoid)
         end
     end
 
-    local floorMat = nil
+    -- No FloorMaterial offset: 0x890 points into pointer storage on this build.
+    -- Prefer a short downward raycast, otherwise require a sustained vertical rest.
+    local hit = nil
     pcall(function()
-        local addr = humanoid.Address
-        if addr and addr ~= 0 then
-            floorMat = memory_read("int", addr + OFF_HUMANOID_FLOOR_MATERIAL)
-        end
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = {char}
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        hit = workspace:Raycast(hrp.Position, Vector3.new(0, -4.5, 0), params)
     end)
-    if type(floorMat) == "number" then
-        if floorMat == 0 or floorMat == FLOOR_MATERIAL_AIR then
-            return false
-        end
-        return true
+    if hit then return true end
+    local now = os.clock()
+    local state = groundRestState
+    local y = hrp.Position.Y
+    if state.address ~= hrp.Address or math.abs(y - (state.y or y)) > 0.02 or math.abs(vy) > 0.15 then
+        state.address, state.y, state.since = hrp.Address, y, now
+        return false
     end
-
-    return false
+    return now - state.since >= 0.12
 end
 local function getHumanoidJumpPower(humanoid)
     if not humanoid then
@@ -571,8 +577,8 @@ local function getBunnyHopWishDir(humanoid)
     local camAddr = (cam and cam.Address) or 0
     if camAddr == 0 then return 0, 0, 0 end
 
-    local bx = memory_read("float", camAddr + 0xD8 + 0x18)
-    local bz = memory_read("float", camAddr + 0xD8 + 0x20)
+    local bx = memory_read("float", camAddr + 0xC0 + 0x18)
+    local bz = memory_read("float", camAddr + 0xC0 + 0x20)
     
 
     local lx, lz = bx, -bz
@@ -730,7 +736,8 @@ local function updateAutoJump(humanoid)
             if cfg.misc.noJumpCooldown then
                 humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
             end
-            humanoid.Jump = true
+            local addr = humanoid.Address
+            if addr and addr ~= 0 then memory_write("byte", addr + 0x1D3, 1) end
         end)
     end
 end
@@ -926,7 +933,7 @@ task.spawn(function()
         end
     end
 end)
-local OFF_HUMANOID_AUTOROTATE = 0x1D5
+local OFF_HUMANOID_AUTOROTATE = 0x1CD
 
 local function applyAntiAimForce(humanoid, hrpPrim, pitch, yaw)
     if humanoid then
@@ -937,7 +944,7 @@ local function applyAntiAimForce(humanoid, hrpPrim, pitch, yaw)
         end
     end
     setPitchYaw(hrpPrim, pitch, yaw)
-    local baseVel = hrpPrim + 0x104
+    local baseVel = hrpPrim + 0xE0
     memory_write("float", baseVel + 0x00, 0)
     memory_write("float", baseVel + 0x04, 0)
     memory_write("float", baseVel + 0x08, 0)
