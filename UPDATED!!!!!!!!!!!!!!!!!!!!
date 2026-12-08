@@ -51,6 +51,9 @@ local cfg = {
         showVelocity = false,
         intervalMs = 80,
         preDelayMs = 0,
+        hitChanceEnabled = false,
+        hitChance = 40,
+        surfaces = {},
     },
     spinner = {
         enabled = false,
@@ -131,6 +134,7 @@ local currentJitterOffset = 0
 local targetPlayer = nil
 local autoShootLastClick = 0
 local autoShootDelayStart = 0
+local lowSpeedSince = 0
 local isWaitingToShoot = false
 local currentVelocityMagnitude = 0
 local currentVelocityMax = 0
@@ -840,6 +844,14 @@ local function getCurrentVelocityMagnitude()
     local z = vel.Z or vel.z or 0
     return math.sqrt((x * x) + (y * y) + (z * z))
 end
+local function getFloorState(humanoid)
+    if not humanoid then return nil end
+    local ok, material = pcall(function() return humanoid.FloorMaterial end)
+    if not ok or material == nil then return nil end
+    local name = tostring(material):gsub("^Enum%.Material%.", "")
+    if name == "Air" then return "Air" end
+    return "Ground"
+end
 local function updateAutoShootVelocityText()
     if not cfg.ragebot.showVelocity then
         pcall(function() autoShootVelocityText.Visible = false end)
@@ -892,16 +904,43 @@ task.spawn(function()
             local isLowTrigger = currentVelocityMagnitude <= (lowVelocity + 0.05)
             local isHighTrigger = highVelocityEnabled and currentVelocityMagnitude >= highVelocity
             local inBounds = isLowTrigger or isHighTrigger
-            
-            local shouldShoot = canShootConditions and isTriggered and inBounds
-            
+
+            local now = tick()
+            if inBounds then
+                if lowSpeedSince == 0 then lowSpeedSince = now end
+            else
+                lowSpeedSince = 0
+            end
+            local chanceOk = true
+            if cfg.ragebot.hitChanceEnabled == true and inBounds then
+                local pct = tonumber(cfg.ragebot.hitChance) or 0
+                pct = math.max(0, math.min(100, pct))
+                chanceOk = (now - lowSpeedSince) >= (pct / 100 * 0.12)
+            end
+            local surfaceOk = true
+            local allowedSurfaces = cfg.ragebot.surfaces
+            if allowedSurfaces and #allowedSurfaces > 0 then
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    local floorState = getFloorState(hum)
+                    if floorState then
+                        surfaceOk = false
+                        for _, surface in ipairs(allowedSurfaces) do
+                            if surface == floorState then surfaceOk = true break end
+                        end
+                    end
+                end
+            end
+
+            local shouldShoot = canShootConditions and isTriggered and inBounds and chanceOk and surfaceOk
+
             if shouldShoot then
                 if not isWaitingToShoot then
                     isWaitingToShoot = true
-                    autoShootDelayStart = tick()
+                    autoShootDelayStart = now
                 end
-                
-                local now = tick()
+
                 if (now - autoShootDelayStart >= preDelay) then
                     if (now - autoShootLastClick >= interval) then
                         autoShootLastClick = now
@@ -1196,6 +1235,15 @@ end})
 secAutoShoot:AddSlider("Delay (ms)", {Min = 0, Max = 500, Default = 0, Callback = function(v)
     cfg.ragebot.preDelayMs = v
 end})
+secAutoShoot:AddToggle("HitChance", false, function(v)
+    cfg.ragebot.hitChanceEnabled = v
+end)
+secAutoShoot:AddSlider("HitChance %", {Min = 0, Max = 100, Default = 40, Callback = function(v)
+    cfg.ragebot.hitChance = v
+end})
+secAutoShoot:AddMultipleDropdown("Surfaces", {"Ground", "Air"}, {}, function(v)
+    cfg.ragebot.surfaces = v
+end)
 secAutoShoot:AddToggle("Show Current Velocity", false, function(v)
     cfg.ragebot.showVelocity = v
     if not v then
