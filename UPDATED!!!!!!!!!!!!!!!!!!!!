@@ -943,58 +943,11 @@ local function applyAntiAimForce(humanoid, hrpPrim, pitch, yaw)
             memory_write("byte", humAddr + OFF_HUMANOID_AUTOROTATE, 0)
         end
     end
-    setPitchYaw(hrpPrim, 0, yaw)
+    setPitchYaw(hrpPrim, pitch, yaw)
     local baseVel = hrpPrim + 0xE0
     memory_write("float", baseVel + 0x00, 0)
     memory_write("float", baseVel + 0x04, 0)
     memory_write("float", baseVel + 0x08, 0)
-end
-
--- Flip 180 is applied to the head only, by rotating the neck joint offset once.
--- The attachment variant rotates the head around its own origin, so the head
--- flips in place while the body keeps its normal orientation.
-local headFlipState = {joint = nil, kind = nil, base = nil, applied = false}
-local function resolveHeadJoint(char)
-    local head = char and char:FindFirstChild("Head")
-    if not head then return nil, nil end
-    local attachment = head:FindFirstChild("NeckRigAttachment")
-    if attachment then return attachment, "attachment" end
-    local motor = head:FindFirstChild("Neck")
-    if motor then return motor, "motor" end
-    local torso = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
-    local neck = torso and torso:FindFirstChild("Neck")
-    if neck then return neck, "motor" end
-    return nil, nil
-end
-local function writeHeadJoint(joint, kind, base, enabled)
-    if kind == "attachment" then
-        if enabled then
-            joint.CFrame = CFrame.Angles(math.pi, 0, 0) * base
-        else
-            joint.CFrame = base
-        end
-    else
-        if enabled then
-            joint.C0 = base * CFrame.Angles(math.pi, 0, 0)
-        else
-            joint.C0 = base
-        end
-    end
-end
-local function updateHeadFlip(char)
-    local joint, kind = resolveHeadJoint(char)
-    if not joint then return end
-    local state = headFlipState
-    if state.joint ~= joint or state.kind ~= kind then
-        state.joint, state.kind = joint, kind
-        state.base = (kind == "attachment") and joint.CFrame or joint.C0
-        state.applied = false
-    end
-    if not state.base then return end
-    local enabled = cfg.misc.flipEnabled == true
-    if enabled == state.applied then return end
-    local ok = pcall(writeHeadJoint, joint, kind, state.base, enabled)
-    if ok then state.applied = enabled end
 end
 
 local lastAntiAimHrpPrim = nil
@@ -1033,7 +986,6 @@ task.spawn(function()
             local hrp = char:FindFirstChild("HumanoidRootPart")
             local humanoid = char:FindFirstChildOfClass("Humanoid")
             if not hrp then return end
-            pcall(updateHeadFlip, char)
             updateFovHook()
             if cfg.misc.fovEnabled then
                 local cam = workspace.CurrentCamera
@@ -1070,7 +1022,7 @@ task.spawn(function()
                         spinAngle = (spinAngle + (cfg.spinner.spinSpeed / 100) * 5000 * dt) % 360
                         sRad = math.rad(spinAngle)
                     end
-                    local pitch = 0
+                    local pitch = cfg.misc.flipEnabled and math.pi or 0
                     lastAntiAimHrpPrim = hrpPrim
                     lastAntiAimHumanoid = humanoid
                     lastAntiAimPitch = pitch
@@ -1081,7 +1033,23 @@ task.spawn(function()
                 return
             end
             if not cfg.player.enabled then
-                restoreAutoRotate()
+                if cfg.misc.flipEnabled then
+                    local hrpPrim = getPrimitive(hrp)
+                    if hrpPrim then
+                        local pitch = math.pi
+                        local yaw = getCamLookYaw()
+                        lastAntiAimHrpPrim = hrpPrim
+                        lastAntiAimHumanoid = humanoid
+                        lastAntiAimPitch = pitch
+                        lastAntiAimYaw = yaw
+                        isAntiAimActive = true
+                        applyAntiAimForce(humanoid, hrpPrim, pitch, yaw)
+                    else
+                        restoreAutoRotate()
+                    end
+                else
+                    restoreAutoRotate()
+                end
                 return
             end
             if cfg.player.targetMode ~= "None" then
@@ -1144,7 +1112,7 @@ task.spawn(function()
             end
             local hrpPrim = getPrimitive(hrp)
             if hrpPrim then
-                local pitch = 0
+                local pitch = cfg.misc.flipEnabled and math.pi or 0
                 lastAntiAimHrpPrim = hrpPrim
                 lastAntiAimHumanoid = humanoid
                 lastAntiAimPitch = pitch
